@@ -269,5 +269,15 @@
     "funnel_objective": "land-interest",
     "funnel_destination": "https://max.ru/se14752741_bot",
     "conversion_event": "max-landbank-entry"
+  },
+  {
+    "slug": "2026-court-audio-transcript",
+    "scheduled_date": "2026-11-29",
+    "published_at": "2026-11-29T15:48:29.929Z",
+    "telegram_message_id": 33,
+    "telegram_url": "https://t.me/yandzeen/33",
+    "funnel_objective": "audience-growth",
+    "funnel_destination": "https://max.ru/se14752741_bot",
+    "conversion_event": "max-lex-entry"
   }
 ]
