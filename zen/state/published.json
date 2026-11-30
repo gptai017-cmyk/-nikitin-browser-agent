@@ -279,5 +279,15 @@
     "funnel_objective": "audience-growth",
     "funnel_destination": "https://max.ru/se14752741_bot",
     "conversion_event": "max-lex-entry"
+  },
+  {
+    "slug": "2026-flat-rental-agreement",
+    "scheduled_date": "2026-11-30",
+    "published_at": "2026-11-30T19:38:58.616Z",
+    "telegram_message_id": 34,
+    "telegram_url": "https://t.me/yandzeen/34",
+    "funnel_objective": "pravo4u-lead",
+    "funnel_destination": "https://max.ru/se14752741_bot",
+    "conversion_event": "max-pravo4u-entry"
   }
 ]
