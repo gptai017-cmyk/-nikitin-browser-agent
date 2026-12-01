@@ -21,10 +21,16 @@ test('health emits just two nullable indicators', () => {
   assert.deepEqual(summarizeHealth({os: [{}], volumes: []}), {low_memory: null, low_disk_space: null});
 });
 
-test('the permanent listener accepts only fresh readiness issues created after startup', () => {
+test('the permanent listener accepts only exact fresh diagnostic issues created after startup', () => {
   const check = changes => rejectionReasons({ ...issue, ...changes }, now - 1000, now, true);
   assert.deepEqual(check({}), []);
-  assert.ok(check({ title: '[INFERIT CHAT HEALTH V1]', body: 'health' }).includes('candidate'));
+  for (const [label, body] of [['HEALTH', 'health'], ['STORAGE', 'storage'],
+    ['SECURITY STATUS', 'security_status'], ['SOFTWARE STATUS', 'software_status']]) {
+    const title = '[INFERIT CHAT ' + label + ' V1]';
+    assert.deepEqual(check({ title, body }), []);
+    assert.ok(check({ title, body: body + '\n' }).includes('candidate'));
+  }
+  assert.ok(check({ body: 'powershell' }).includes('candidate'));
   assert.ok(check({ user: { id: 1 } }).includes('owner'));
   assert.ok(check({ performed_via_github_app: { id: 1 } }).includes('app'));
   assert.ok(rejectionReasons(issue, now, now, true).includes('after_start'));

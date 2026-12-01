@@ -5,24 +5,33 @@ import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runWindowsDiagnostic } from './diagnostics-executor.mjs';
 
+import { aggregate, collect, recordHealth } from './diagnostics-chat-aggregates.mjs';
+
 const repository = 'gptai017-cmyk/inferit-readiness-mailbox';
 const repositoryId = 1479733203;
 const ownerId = 336834795;
 const appId = 1144995;
 const title = '[INFERIT CHAT READINESS V1]';
 const healthTitle = '[INFERIT CHAT HEALTH V1]';
+const operations = new Map([
+  [title, 'readiness'],
+  [healthTitle, 'health'],
+  ['[INFERIT CHAT STORAGE V1]', 'storage'],
+  ['[INFERIT CHAT SECURITY STATUS V1]', 'security_status'],
+  ['[INFERIT CHAT SOFTWARE STATUS V1]', 'software_status'],
+]);
 const resultPrefix = 'INFERIT_CHAT_READINESS_RESULT_V1\n';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function candidateIssue(issue) {
   return Boolean(issue && Number.isSafeInteger(issue.number) && issue.number > 0 &&
-    !issue.pull_request && issue.state === 'open' && ((issue.title === title && issue.body === 'readiness') || (issue.title === healthTitle && issue.body === 'health')));
+    !issue.pull_request && issue.state === 'open' && operations.has(issue.title) && issue.body === operations.get(issue.title));
 }
 
 export function rejectionReasons(issue, started, now, continuous = false) {
   const created = Date.parse(issue?.created_at);
   const checks = {
-    candidate: candidateIssue(issue) && (!continuous || issue.title === title),
+    candidate: candidateIssue(issue) && (continuous || issue.title === title || issue.title === healthTitle),
     unlocked: issue?.locked === false,
     owner: issue?.user?.id === ownerId,
     association: issue?.author_association === 'OWNER',
@@ -114,7 +123,13 @@ async function watch(token, stateDir, continuous) {
     'clock offset seconds:', serverOffset === null ? 'unavailable' : Math.round(serverOffset / 1000));
   const readyAfter = continuous ? performance.now() + 60_000 : 0;
   let nextRequest = 0;
+  let nextHealth = 0;
   while ((continuous || performance.now() < deadline) && await enabled()) {
+    if (continuous && performance.now() >= nextHealth) {
+      nextHealth = performance.now() + 300_000;
+      try { await recordHealth(stateDir); }
+      catch { console.error('Local health sample unavailable.'); }
+    }
     if (performance.now() < nextRequest) {
       await delay(4000);
       continue;
@@ -135,7 +150,7 @@ async function watch(token, stateDir, continuous) {
       }
       for (const candidate of issues) {
         if (!(await enabled())) return;
-        if (!candidateIssue(candidate) || (continuous && candidate.title !== title)) continue;
+        if (!candidateIssue(candidate) || (!continuous && candidate.title !== title && candidate.title !== healthTitle)) continue;
         const path = '/issues/' + candidate.number;
         const issue = await api(path);
         const reasons = rejectionReasons(issue, started, serverNow(), continuous);
@@ -166,9 +181,13 @@ async function watch(token, stateDir, continuous) {
         await audit('started');
         let result;
         try {
-          const operation = issue.title === healthTitle ? 'health' : 'readiness';
-          const report = await runWindowsDiagnostic(operation, {processRemoteSigned: true});
-          result = {status: 'ok', ...(operation === 'health' ? summarizeHealth(report) : summarize(report))};
+          const operation = operations.get(issue.title);
+          const data = operation === 'readiness' || !continuous
+            ? await runWindowsDiagnostic(operation, {processRemoteSigned: true})
+            : await collect();
+          const summary = operation === 'readiness' ? summarize(data)
+            : !continuous ? summarizeHealth(data) : aggregate(operation, data);
+          result = {status: 'ok', ...summary};
         } catch {
           result = {status: 'diagnostic_failed'};
         }
@@ -179,7 +198,7 @@ async function watch(token, stateDir, continuous) {
             current.id !== issue.id || current.number !== issue.number || current.title !== issue.title) {
           await audit('request_changed_or_expired'); throw new Error('Request changed or expired');
         }
-        await api(path + '/comments', (issue.title === healthTitle ? 'INFERIT_CHAT_HEALTH_RESULT_V1\n' : resultPrefix) + JSON.stringify({
+        await api(path + '/comments', (issue.title === title ? resultPrefix : 'INFERIT_CHAT_' + operations.get(issue.title).toUpperCase() + '_RESULT_V1\n') + JSON.stringify({
           device: 'inferit', issue: issue.number, captured_utc: new Date(serverNow()).toISOString(), ...result,
         }));
         await audit(result.status);
