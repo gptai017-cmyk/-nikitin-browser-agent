@@ -31,3 +31,5 @@ jobs:
           set -euo pipefail
           tailscale status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("BackendState")=="Running", "Tailnet is not running"; assert "tag:nikitin-controller" in (d.get("Self",{}).get("Tags") or []), "Controller tag missing"; print("TAILNET_CONTROLLER_IDENTITY_OK")'
           echo 'Identity only: no Inferit network or service access has been tested.'
+
+# Owner confirmed OIDC repository variables; trigger identity-only validation.
