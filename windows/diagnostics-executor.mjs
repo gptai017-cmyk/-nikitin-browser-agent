@@ -15,7 +15,7 @@ const scriptFiles = Object.freeze({
 });
 const wrapper = fileURLToPath(new URL('./Invoke-LocalDiagnostic.ps1', import.meta.url));
 
-export async function runWindowsDiagnostic(operation) {
+export async function runWindowsDiagnostic(operation, { processRemoteSigned = false } = {}) {
   if (process.platform !== 'win32' || !operations.includes(operation)) {
     throw new Error('Unsupported diagnostic');
   }
@@ -23,7 +23,9 @@ export async function runWindowsDiagnostic(operation) {
   if (!systemRoot || !isAbsolute(systemRoot)) throw new Error('SystemRoot unavailable');
   const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await exec(powershell, [
-    '-NoLogo', '-NoProfile', '-NonInteractive', '-File', wrapper, scriptFiles[operation],
+    '-NoLogo', '-NoProfile', '-NonInteractive',
+    ...(processRemoteSigned ? ['-ExecutionPolicy', 'RemoteSigned'] : []),
+    '-File', wrapper, scriptFiles[operation],
   ], { timeout: 30_000, maxBuffer: 128 * 1024, windowsHide: true });
   const result = JSON.parse(stdout);
   if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Invalid diagnostic result');

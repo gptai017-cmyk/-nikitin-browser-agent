@@ -3,7 +3,7 @@ import { isIPv4 } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { createExecutor } from './diagnostics-executor.mjs';
+import { createExecutor, runWindowsDiagnostic } from './diagnostics-executor.mjs';
 import { makeRequest } from './diagnostics-controller.mjs';
 import { identityPattern, maxRequestBytes, operations, readKey } from './diagnostics-protocol.mjs';
 
@@ -105,6 +105,7 @@ async function main() {
   const policy = { operations: new Set(c.allowed), key: await readKey(c.controllerKey, 'public') };
   const execute = createExecutor({
     device: c.device, controllers: new Map([[c.controller, policy]]), stateDir: c.stateDir,
+    run: (op) => runWindowsDiagnostic(op, { processRemoteSigned: c.processRemoteSigned === true }),
   });
   const server = createDiagnosticServer({
     peer: c.peer, execute, tls: { key: await readFile(c.serverKey), cert: await readFile(c.serverCertificate) },
