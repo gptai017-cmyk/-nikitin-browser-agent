@@ -1,0 +1,33 @@
+name: Windows tailnet identity probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-diagnostics-v1]
+    paths: ['.github/workflows/windows-tailnet-probe.yml']
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: windows-tailnet-identity-probe
+  cancel-in-progress: false
+
+jobs:
+  identity-only:
+    if: ${{ github.repository == 'gptai017-cmyk/-nikitin-browser-agent' && github.ref == 'refs/heads/windows-diagnostics-v1' && vars.TS_INFERIT_OIDC_CLIENT_ID != '' && vars.TS_INFERIT_OIDC_AUDIENCE != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Join private tailnet as restricted controller
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          oauth-client-id: ${{ vars.TS_INFERIT_OIDC_CLIENT_ID }}
+          audience: ${{ vars.TS_INFERIT_OIDC_AUDIENCE }}
+          tags: tag:nikitin-controller
+      - name: Confirm ephemeral node authentication without accessing devices
+        shell: bash
+        run: |
+          set -euo pipefail
+          tailscale status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("BackendState")=="Running", "Tailnet is not running"; assert "tag:nikitin-controller" in (d.get("Self",{}).get("Tags") or []), "Controller tag missing"; print("TAILNET_CONTROLLER_IDENTITY_OK")'
+          echo 'Identity only: no Inferit network or service access has been tested.'
