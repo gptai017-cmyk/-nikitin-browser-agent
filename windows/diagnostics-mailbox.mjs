@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { createExecutor } from './diagnostics-executor.mjs';
+import { createExecutor, runWindowsDiagnostic } from './diagnostics-executor.mjs';
 import { makeRequest } from './diagnostics-controller.mjs';
 import { maxRequestBytes, readKey, validRequest } from './diagnostics-protocol.mjs';
 
@@ -46,7 +46,7 @@ export async function collect(issue, ownerId, key, execute) {
   });
 }
 
-async function watch(config, issueNumber, key) {
+export async function watch(config, issueNumber, key) {
   if (process.platform !== 'win32' || !Number.isSafeInteger(issueNumber) || issueNumber < 1 ||
       !Number.isSafeInteger(config.ownerId) || config.ownerId < 1 ||
       !Number.isSafeInteger(config.repositoryId) || config.repositoryId < 1 ||
@@ -76,6 +76,7 @@ async function watch(config, issueNumber, key) {
 
   const execute = createExecutor({
     device: 'inferit', stateDir: config.stateDir,
+    run: operation => runWindowsDiagnostic(operation, { processRemoteSigned: true }),
     controllers: new Map([['owner', {
       key: await readKey(config.controllerKey, 'public'), operations: new Set(['readiness']),
     }]]),
