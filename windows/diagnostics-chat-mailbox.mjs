@@ -14,15 +14,31 @@ const body = 'readiness';
 const resultPrefix = 'INFERIT_CHAT_READINESS_RESULT_V1\n';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-export function eligible(issue, started, now) {
-  const created = Date.parse(issue?.created_at);
+function candidateIssue(issue) {
   return Boolean(issue && Number.isSafeInteger(issue.number) && issue.number > 0 &&
-    !issue.pull_request && issue.state === 'open' && !issue.locked &&
-    issue.user?.id === ownerId && issue.author_association === 'OWNER' &&
-    issue.performed_via_github_app?.id === appId &&
-    issue.title === title && issue.body === body && issue.comments === 0 &&
-    issue.created_at === issue.updated_at && Number.isFinite(created) &&
-    created >= started - 1000 && created <= now + 5000 && now - created <= 60000);
+    !issue.pull_request && issue.state === 'open' && issue.title === title && issue.body === body);
+}
+
+export function rejectionReasons(issue, started, now) {
+  const created = Date.parse(issue?.created_at);
+  const checks = {
+    candidate: candidateIssue(issue),
+    unlocked: issue?.locked === false,
+    owner: issue?.user?.id === ownerId,
+    association: issue?.author_association === 'OWNER',
+    app: issue?.performed_via_github_app?.id === appId,
+    no_comments: issue?.comments === 0,
+    unedited: issue?.created_at === issue?.updated_at,
+    valid_timestamp: Number.isFinite(created),
+    after_start: created >= started - 1000,
+    not_future: created <= now + 5000,
+    fresh: now - created <= 60000,
+  };
+  return Object.keys(checks).filter(key => !checks[key]);
+}
+
+export function eligible(issue, started, now) {
+  return rejectionReasons(issue, started, now).length === 0;
 }
 
 export function summarize(report) {
@@ -40,7 +56,10 @@ async function watch(token, stateDir) {
   if (process.platform !== 'win32' || !isAbsolute(stateDir) ||
       !/^github_pat_[A-Za-z0-9_]+$/.test(token)) throw new Error('Invalid local configuration');
   const root = 'https://api.github.com/repos/' + repository;
+  let serverOffset = null;
+  const serverNow = () => Date.now() + (serverOffset ?? 0);
   const api = async (path, comment) => {
+    const before = Date.now();
     const response = await fetch(root + path, {
       method: comment === undefined ? 'GET' : 'POST',
       headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
@@ -49,6 +68,8 @@ async function watch(token, stateDir) {
       ...(comment === undefined ? {} : { body: JSON.stringify({body: comment}) }),
     });
     if (!response.ok) throw new Error('GitHub API status ' + response.status);
+    const serverDate = Date.parse(response.headers.get('date'));
+    if (Number.isFinite(serverDate)) serverOffset = serverDate - (before + Date.now()) / 2;
     return response.json();
   };
   const requirePrivate = async () => {
@@ -61,20 +82,39 @@ async function watch(token, stateDir) {
   };
   await mkdir(stateDir, {recursive: true});
   await requirePrivate();
-  const started = Date.now();
-  const deadline = started + 300000;
-  console.log('READY: one new ChatGPT readiness request; expires in 5 minutes.');
-  while (Date.now() < deadline) {
+  const started = serverNow();
+  const deadline = performance.now() + 300000;
+  const logged = new Set();
+  console.log('READY V2: one new ChatGPT readiness request; expires in 5 minutes.');
+  console.log('GitHub UTC:', new Date(started).toISOString(),
+    'clock offset seconds:', serverOffset === null ? 'unavailable' : Math.round(serverOffset / 1000));
+  while (performance.now() < deadline) {
     await requirePrivate();
     const issues = await api('/issues?state=open&sort=created&direction=desc&per_page=30');
     for (const candidate of issues) {
-      if (!eligible(candidate, started, Date.now())) continue;
+      if (!candidateIssue(candidate)) continue;
       const path = '/issues/' + candidate.number;
       const issue = await api(path);
-      if (!eligible(issue, started, Date.now()) || issue.id !== candidate.id) continue;
+      const reasons = rejectionReasons(issue, started, serverNow());
+      if (issue.id !== candidate.id) reasons.push('id_mismatch');
+      if (reasons.length) {
+        const key = candidate.number + ':' + reasons.join(',');
+        if (!logged.has(key)) {
+          logged.add(key);
+          console.log('SKIP Issue #' + candidate.number + ': ' + reasons.join(', '));
+        }
+        continue;
+      }
+      console.log('ACCEPT Issue #' + issue.number);
       // Exclusive directory is a persistent replay guard; one request per invocation.
       try { await mkdir(join(stateDir, 'issue-' + issue.number)); }
-      catch (error) { if (error.code === 'EEXIST') continue; throw error; }
+      catch (error) { if (error.code === 'EEXIST') {
+        if (!logged.has('replay:' + issue.number)) {
+          logged.add('replay:' + issue.number);
+          console.log('SKIP Issue #' + issue.number + ': replay');
+        }
+        continue;
+      } throw error; }
       const audit = status => appendFile(join(stateDir, 'audit.jsonl'),
         JSON.stringify({at: new Date().toISOString(), issue: issue.number, status}) + '\n');
       await audit('started');
@@ -86,7 +126,7 @@ async function watch(token, stateDir) {
       }
       await requirePrivate();
       const current = await api(path);
-      if (!eligible(current, started, Date.now()) || current.id !== issue.id) {
+      if (!eligible(current, started, serverNow()) || current.id !== issue.id) {
         await audit('request_changed_or_expired'); throw new Error('Request changed or expired');
       }
       await api(path + '/comments', resultPrefix + JSON.stringify({
