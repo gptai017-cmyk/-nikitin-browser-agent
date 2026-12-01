@@ -1,7 +1,7 @@
 # Windows diagnostics v1. Local read-only collection; no network calls.
 # Compatible with Windows PowerShell 5.1; run as a normal user.
 [CmdletBinding()]
-param()
+param([switch]$AsJson)
 $ErrorActionPreference = 'Stop'
 $errors = New-Object 'System.Collections.Generic.List[string]'
 function Read-Section {
@@ -26,20 +26,22 @@ $report = [ordered]@{
     gpu = @(Read-Section 'gpu' {
         Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,Status
     })
-    startup_names = @(Read-Section 'startup' {
+}
+if (-not $AsJson) {
+    $report['startup_names'] = @(Read-Section 'startup' {
         Get-CimInstance Win32_StartupCommand | Select-Object -ExpandProperty Name | Sort-Object -Unique
     })
-    apps = @(Read-Section 'apps' {
+    $report['apps'] = @(Read-Section 'apps' {
         $keys=@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
         Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object DisplayName | Select-Object DisplayName,DisplayVersion,Publisher | Sort-Object DisplayName,DisplayVersion -Unique
     })
-    running_services = @(Read-Section 'services' {
+    $report['running_services'] = @(Read-Section 'services' {
         Get-CimInstance Win32_Service -Filter "State='Running'" | Select-Object Name,StartMode
     })
-    security_products = @(Read-Section 'security_products' {
+    $report['security_products'] = @(Read-Section 'security_products' {
         Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | Select-Object displayName
     })
-    process_io_samples = @(Read-Section 'process_io' {
+    $report['process_io_samples'] = @(Read-Section 'process_io' {
         for ($i=0;$i -lt 3;$i++) {
             [ordered]@{
                 at=(Get-Date).ToString('o')
@@ -55,6 +57,10 @@ $report = [ordered]@{
     })
 }
 $report['unavailable_sections'] = @($errors.ToArray())
+if ($AsJson) {
+    $report | ConvertTo-Json -Depth 8
+    return
+}
 $folder = [Environment]::GetFolderPath('DesktopDirectory')
 if (-not (Test-Path -LiteralPath $folder -PathType Container)) { $folder = [Environment]::GetFolderPath('MyDocuments') }
 $path = Join-Path $folder ('Windows-health-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.json')
