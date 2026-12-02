@@ -289,5 +289,15 @@
     "funnel_objective": "pravo4u-lead",
     "funnel_destination": "https://max.ru/se14752741_bot",
     "conversion_event": "max-pravo4u-entry"
+  },
+  {
+    "slug": "2026-aframe-economics",
+    "scheduled_date": "2026-12-01",
+    "published_at": "2026-12-02T03:22:50.702Z",
+    "telegram_message_id": 35,
+    "telegram_url": "https://t.me/yandzeen/35",
+    "funnel_objective": "land-interest",
+    "funnel_destination": "https://max.ru/se14752741_bot",
+    "conversion_event": "max-landbank-entry"
   }
 ]
