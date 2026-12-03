@@ -299,5 +299,15 @@
     "funnel_objective": "land-interest",
     "funnel_destination": "https://max.ru/se14752741_bot",
     "conversion_event": "max-landbank-entry"
+  },
+  {
+    "slug": "2026-marketplace-return",
+    "scheduled_date": "2026-12-02",
+    "published_at": "2026-12-03T08:04:55.081Z",
+    "telegram_message_id": 36,
+    "telegram_url": "https://t.me/yandzeen/36",
+    "funnel_objective": "pravo4u-lead",
+    "funnel_destination": "https://max.ru/se14752741_bot",
+    "conversion_event": "max-pravo4u-entry"
   }
 ]
