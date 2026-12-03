@@ -1,6 +1,6 @@
 // Read-only Inferit diagnostics via private GitHub Issues.
 // This channel trusts GitHub's authenticated owner/app metadata, not a chat-specific signature.
-import { mkdir, appendFile, access, writeFile } from 'node:fs/promises';
+import { mkdir, appendFile, access, writeFile, rename, rm, stat } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runWindowsDiagnostic } from './diagnostics-executor.mjs';
@@ -73,10 +73,47 @@ export function summarizeHealth(report) {
   };
 }
 
+
+// Fixed-schema local telemetry; never serializes errors, requests, or credentials.
+export function createListenerTelemetry(stateDir, { clock = Date.now, limit = 65536 } = {}) {
+  const path = join(stateDir, 'listener-status.json');
+  const log = join(stateDir, 'listener-errors.jsonl');
+  const startedUtc = new Date(clock()).toISOString();
+  let lastGithubUtc = null;
+  let lastPollUtc = null;
+  const states = new Set(['starting', 'polling', 'waiting', 'processing', 'retrying', 'stopped', 'failed']);
+  return {
+    github() { lastGithubUtc = new Date(clock()).toISOString(); },
+    poll() { lastPollUtc = new Date(clock()).toISOString(); },
+    async status(state) {
+      if (!states.has(state)) throw new Error('Invalid listener state');
+      const tmp = path + '.' + process.pid + '.tmp';
+      try {
+        await writeFile(tmp, JSON.stringify({version: 2, pid: process.pid, startedUtc,
+          updatedUtc: new Date(clock()).toISOString(), lastGithubUtc, lastPollUtc, state}));
+        await rename(tmp, path);
+      } finally { await rm(tmp, {force: true}); }
+    },
+    async error(code) {
+      if (!['network_retry', 'local_health_failed', 'diagnostic_failed', 'fatal'].includes(code))
+        throw new Error('Invalid error category');
+      const row = JSON.stringify({at: new Date(clock()).toISOString(), code}) + '\n';
+      try {
+        if ((await stat(log)).size + Buffer.byteLength(row) > limit) {
+          await rm(log + '.1', {force: true});
+          await rename(log, log + '.1');
+        }
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      await appendFile(log, row);
+    }
+  };
+}
+
 async function watch(token, stateDir, continuous) {
   if (process.platform !== 'win32' || !isAbsolute(stateDir) ||
       !/^github_pat_[A-Za-z0-9_]+$/.test(token)) throw new Error('Invalid local configuration');
   const root = 'https://api.github.com/repos/' + repository;
+  const telemetry = continuous ? createListenerTelemetry(stateDir) : null;
   let serverOffset = null;
   let reference;
   const serverNow = () => {
@@ -103,7 +140,9 @@ async function watch(token, stateDir, continuous) {
     if (!Number.isFinite(serverDate)) throw new Error('GitHub time unavailable');
     reference = {utc: serverDate, monotonic: performance.now()};
     serverOffset = serverDate - (before + Date.now()) / 2;
-    return response.json();
+    const data = await response.json();
+    telemetry?.github();
+    return data;
   };
   const requirePrivate = async () => {
     const repo = await api('');
@@ -114,7 +153,20 @@ async function watch(token, stateDir, continuous) {
     }
   };
   await mkdir(stateDir, {recursive: true});
-  await requirePrivate();
+  await telemetry?.status('starting');
+  let terminal = 'failed';
+  try {
+  // Initial network failures are retried too; STOP remains responsive.
+  while (await enabled()) {
+    try { await requirePrivate(); break; }
+    catch (error) {
+      if (!continuous || error.message === 'Mailbox identity or privacy mismatch') throw error;
+      await telemetry.error('network_retry');
+      await telemetry.status('retrying');
+      for (let i = 0; i < 15 && await enabled(); i++) await delay(4000);
+    }
+  }
+  if (!(await enabled())) { terminal = 'stopped'; return; }
   const started = serverNow();
   const deadline = performance.now() + 300000;
   const logged = new Set();
@@ -128,20 +180,19 @@ async function watch(token, stateDir, continuous) {
     if (continuous && performance.now() >= nextHealth) {
       nextHealth = performance.now() + 300_000;
       try { await recordHealth(stateDir); }
-      catch { console.error('Local health sample unavailable.'); }
+      catch { await telemetry?.error('local_health_failed'); console.error('Local health sample unavailable.'); }
     }
     if (performance.now() < nextRequest) {
       await delay(4000);
       continue;
     }
     try {
+      await telemetry?.status('polling');
       await requirePrivate();
       const issues = await api('/issues?state=open&sort=created&direction=desc&per_page=30');
+      telemetry?.poll();
+      await telemetry?.status('waiting');
       if (continuous) {
-        await writeFile(join(stateDir, 'listener-status.json'), JSON.stringify({
-          pid: process.pid, startedUtc: new Date(started).toISOString(),
-          lastPollUtc: new Date(serverNow()).toISOString(),
-        }));
         // A restart cannot bypass the one-minute diagnostic limit.
         if (performance.now() < readyAfter) {
           await delay(4000);
@@ -149,7 +200,7 @@ async function watch(token, stateDir, continuous) {
         }
       }
       for (const candidate of issues) {
-        if (!(await enabled())) return;
+        if (!(await enabled())) { terminal = 'stopped'; return; }
         if (!candidateIssue(candidate) || (!continuous && candidate.title !== title && candidate.title !== healthTitle)) continue;
         const path = '/issues/' + candidate.number;
         const issue = await api(path);
@@ -179,6 +230,7 @@ async function watch(token, stateDir, continuous) {
         nextRequest = performance.now() + 60_000;
         logged.clear();
         await audit('started');
+        await telemetry?.status('processing');
         let result;
         try {
           const operation = operations.get(issue.title);
@@ -190,6 +242,7 @@ async function watch(token, stateDir, continuous) {
           result = {status: 'ok', ...summary};
         } catch {
           result = {status: 'diagnostic_failed'};
+          await telemetry?.error('diagnostic_failed');
         }
         await requirePrivate();
         const current = await api(path);
@@ -204,10 +257,13 @@ async function watch(token, stateDir, continuous) {
         await audit(result.status);
         console.log('Diagnostic response posted to Issue #' + issue.number + ': ' + result.status);
         if (!continuous) return;
+        await telemetry?.status('waiting');
         break;
       }
     } catch (error) {
       if (!continuous || error.message === 'Mailbox identity or privacy mismatch') throw error;
+      await telemetry?.error('network_retry');
+      await telemetry?.status('retrying');
       console.error('Mailbox temporarily unavailable; retry in 60 seconds.');
       nextRequest = performance.now() + 60_000;
     }
@@ -215,6 +271,9 @@ async function watch(token, stateDir, continuous) {
     await delay(4000);
   }
   if (!continuous && await enabled()) throw new Error('No eligible fresh request within 5 minutes');
+  terminal = 'stopped';
+  } catch (error) { await telemetry?.error('fatal'); throw error; }
+  finally { await telemetry?.status(terminal); }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
