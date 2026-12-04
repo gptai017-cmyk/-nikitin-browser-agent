@@ -18,7 +18,10 @@ try {
         $mailbox = Join-Path $PSScriptRoot 'diagnostics-chat-mailbox.mjs'
         [System.Net.NetworkCredential]::new('', $secret).Password |
             & $node $mailbox --watch-stdin
-        exit $LASTEXITCODE
+        $childExit = $LASTEXITCODE
+        if (Test-Path -LiteralPath (Join-Path $state 'STOP')) { exit 0 }
+        Add-Content -LiteralPath (Join-Path $state 'listener-errors.log') -Value ('{0:o} Unexpected listener exit, Node exit code {1}.' -f [datetime]::UtcNow, $childExit)
+        exit 1
     } finally { $secret.Dispose() }
 } catch {
     Add-Content -LiteralPath (Join-Path $state 'listener-errors.log') -Value ("{0:o} Listener launch failed." -f [datetime]::UtcNow)
