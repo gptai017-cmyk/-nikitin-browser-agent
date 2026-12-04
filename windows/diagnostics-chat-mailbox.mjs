@@ -5,6 +5,7 @@ import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runWindowsDiagnostic } from './diagnostics-executor.mjs';
 
+import { audioStatus } from './diagnostics-audio-status.mjs';
 import { aggregate, collect, recordHealth } from './diagnostics-chat-aggregates.mjs';
 
 const repository = 'gptai017-cmyk/inferit-readiness-mailbox';
@@ -16,6 +17,7 @@ const healthTitle = '[INFERIT CHAT HEALTH V1]';
 const operations = new Map([
   [title, 'readiness'],
   [healthTitle, 'health'],
+  ['[INFERIT CHAT AUDIO STATUS V1]', 'audio_status'],
   ['[INFERIT CHAT STORAGE V1]', 'storage'],
   ['[INFERIT CHAT SECURITY STATUS V1]', 'security_status'],
   ['[INFERIT CHAT SOFTWARE STATUS V1]', 'software_status'],
@@ -234,12 +236,16 @@ async function watch(token, stateDir, continuous) {
         let result;
         try {
           const operation = operations.get(issue.title);
-          const data = operation === 'readiness' || !continuous
-            ? await runWindowsDiagnostic(operation, {processRemoteSigned: true})
-            : await collect();
-          const summary = operation === 'readiness' ? summarize(data)
-            : !continuous ? summarizeHealth(data) : aggregate(operation, data);
-          result = {status: 'ok', ...summary};
+          if (operation === 'audio_status') {
+            result = {status: 'ok', ...await audioStatus(stateDir)};
+          } else {
+            const data = operation === 'readiness' || !continuous
+              ? await runWindowsDiagnostic(operation, {processRemoteSigned: true})
+              : await collect();
+            const summary = operation === 'readiness' ? summarize(data)
+              : !continuous ? summarizeHealth(data) : aggregate(operation, data);
+            result = {status: 'ok', ...summary};
+          }
         } catch {
           result = {status: 'diagnostic_failed'};
           await telemetry?.error('diagnostic_failed');

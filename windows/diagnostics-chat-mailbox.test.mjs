@@ -36,3 +36,11 @@ test('the permanent listener accepts only exact fresh diagnostic issues created 
   assert.ok(rejectionReasons(issue, now, now, true).includes('after_start'));
   assert.ok(rejectionReasons(issue, now - 1000, now + 120_001, true).includes('fresh'));
 });
+
+test('audio status requires an exact owner/app request in continuous mode', () => {
+  const request = {...issue, title: '[INFERIT CHAT AUDIO STATUS V1]', body: 'audio_status'};
+  assert.deepEqual(rejectionReasons(request, now - 1000, now, true), []);
+  assert.equal(eligible(request, now - 1000, now), false);
+  assert.ok(rejectionReasons({...request, body: 'audio_status input.wav'}, now - 1000, now, true).includes('candidate'));
+  assert.ok(rejectionReasons({...request, performed_via_github_app: {id: 1}}, now - 1000, now, true).includes('app'));
+});
