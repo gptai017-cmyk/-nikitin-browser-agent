@@ -77,10 +77,13 @@ class Cancelled(Exception):
     pass
 
 
-def run(db):
+def run(db, selected=None):
     with worker_lock():
         with db:
-            for (job_id,) in db.execute("SELECT id FROM jobs WHERE status = 'running'").fetchall():
+            running = db.execute("SELECT id FROM jobs WHERE status = 'running'").fetchall()
+            for (job_id,) in running:
+                if selected is not None and job_id != selected:
+                    continue
                 result = audio.safe_path(ROOT / job_id / "result")
                 db.execute("UPDATE jobs SET status = ? WHERE id = ?",
                            ("completed" if result.is_dir() else "queued", job_id))
@@ -88,15 +91,20 @@ def run(db):
             audio.require_running()
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                row = db.execute("SELECT id FROM jobs WHERE status = 'queued' ORDER BY rowid LIMIT 1").fetchone()
+                row = db.execute("""SELECT id FROM jobs WHERE status = 'queued'
+                    AND (? IS NULL OR id = ?) ORDER BY rowid LIMIT 1""", (selected, selected)).fetchone()
                 if not row:
                     return
                 job_id = row[0]
                 db.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (job_id,))
             job = audio.safe_path(ROOT / job_id)
 
+            deadline = time.monotonic() + 900
+
             def check():
                 audio.require_running()
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
                 if db.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()[0] == "cancelled":
                     raise Cancelled
 
@@ -126,13 +134,15 @@ def run(db):
                 with db:
                     db.execute("UPDATE jobs SET status = 'failed' WHERE id = ? AND status = 'running'", (job_id,))
                 print(f"{job_id} failed", flush=True)
+            if selected is not None:
+                return
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("enqueue").add_argument("wav")
-    commands.add_parser("run")
+    commands.add_parser("run").add_argument("--job")
     commands.add_parser("cancel").add_argument("id")
     commands.add_parser("status").add_argument("id")
     args = parser.parse_args()
@@ -142,7 +152,9 @@ def main():
             print(enqueue(db, args.wav))
         elif args.command == "run":
             try:
-                run(db)
+                if args.job is not None and not re.fullmatch(r"[a-f0-9]{32}", args.job):
+                    parser.error("Invalid job ID")
+                run(db, args.job)
             except InterruptedError:
                 return
         elif not re.fullmatch(r"[a-f0-9]{32}", args.id):

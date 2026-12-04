@@ -21,7 +21,24 @@ export function validRequest(request) {
     typeof request.signature === 'string' && /^[A-Za-z0-9_-]{86}$/.test(request.signature);
 }
 
+export const audioJobIdPattern = /^[a-f0-9]{32}$/;
+
+export function validAudioRun(request) {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return false;
+  const { jobId, ...envelope } = request;
+  return typeof jobId === 'string' && jobId.length === 32 && audioJobIdPattern.test(jobId) &&
+    envelope.version === 2 && envelope.operation === 'audio_run' &&
+    validRequest({ ...envelope, version: 1, operation: 'audiorun' }) &&
+    envelope.id.length === 36 && envelope.controller.trim() === envelope.controller &&
+    envelope.device.trim() === envelope.device && envelope.signature.length === 86;
+}
+
 export function signatureInput(request) {
+  if (request.version === 2 && request.operation === 'audio_run') {
+    return Buffer.from(JSON.stringify([
+      'nikitin-windows-audio-run', ...fields.slice(0, -1).map((field) => request[field]), request.jobId,
+    ]));
+  }
   return Buffer.from(JSON.stringify([
     'nikitin-windows-diagnostics', ...fields.slice(0, -1).map((field) => request[field]),
   ]));
