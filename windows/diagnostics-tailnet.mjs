@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createExecutor, runWindowsDiagnostic } from './diagnostics-executor.mjs';
 import { makeRequest } from './diagnostics-controller.mjs';
-import { identityPattern, maxRequestBytes, operations, readKey } from './diagnostics-protocol.mjs';
+import { identityPattern, maxRequestBytes, operations, readKey, validAudioRun } from './diagnostics-protocol.mjs';
 
 const endpoint = '/v1/diagnostics';
 const maxResponse = 256 * 1024;
@@ -23,7 +23,7 @@ async function readBody(stream, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function createDiagnosticServer({ tls, peer, execute, now = Date.now }) {
+export function createDiagnosticServer({ tls, peer, execute, audioRun, now = Date.now }) {
   let active = false;
   let nextRequestAt = 0;
   const server = createServer({
@@ -50,8 +50,13 @@ export function createDiagnosticServer({ tls, peer, execute, now = Date.now }) {
       const raw = await readBody(req, maxRequestBytes);
       clearTimeout(bodyDeadline);
       if (server.stopping) return reply(503, { status: 'stopping' });
-      const result = await execute(raw);
-      return reply(result.status === 'ok' ? 200 : 403, result);
+      let audioRequest = false;
+      if (audioRun) {
+        try { audioRequest = validAudioRun(JSON.parse(raw)); } catch {}
+      }
+      const result = await (audioRequest ? audioRun(raw) : execute(raw));
+      return reply(result.status === 'ok' ? 200
+        : result.status === 'accepted' ? 202 : result.status === 'rate_limited' ? 429 : 403, result);
     } catch {
       if (!res.destroyed) reply(503, { status: 'unavailable' });
     } finally {
