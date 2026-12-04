@@ -16,11 +16,16 @@ try {
     $secret = (Get-Content -LiteralPath $credential -Raw).Trim() | ConvertTo-SecureString
     try {
         $mailbox = Join-Path $PSScriptRoot 'diagnostics-chat-mailbox.mjs'
-        [System.Net.NetworkCredential]::new('', $secret).Password |
-            & $node $mailbox --watch-stdin
-        $childExit = $LASTEXITCODE
-        if (Test-Path -LiteralPath (Join-Path $state 'STOP')) { exit 0 }
-        Add-Content -LiteralPath (Join-Path $state 'listener-errors.log') -Value ('{0:o} Unexpected listener exit, Node exit code {1}.' -f [datetime]::UtcNow, $childExit)
+        $stop = Join-Path $state 'STOP'
+        for ($attempt = 0; $attempt -le 3; $attempt++) {
+            if (Test-Path -LiteralPath $stop) { exit 0 }
+            [System.Net.NetworkCredential]::new('', $secret).Password |
+                & $node $mailbox --watch-stdin
+            $childExit = $LASTEXITCODE
+            if (Test-Path -LiteralPath $stop) { exit 0 }
+            Add-Content -LiteralPath (Join-Path $state 'listener-errors.log') -Value ('{0:o} Unexpected listener exit, Node exit code {1}.' -f [datetime]::UtcNow, $childExit)
+            if ($attempt -lt 3) { Start-Sleep -Seconds 15 }
+        }
         exit 1
     } finally { $secret.Dispose() }
 } catch {
