@@ -5,7 +5,7 @@ import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runWindowsDiagnostic } from './diagnostics-executor.mjs';
 
-import { audioStatus } from './diagnostics-audio-status.mjs';
+import { audioJobId, audioJobStatus, audioStatus } from './diagnostics-audio-status.mjs';
 import { aggregate, collect, recordHealth } from './diagnostics-chat-aggregates.mjs';
 
 const repository = 'gptai017-cmyk/inferit-readiness-mailbox';
@@ -27,7 +27,8 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function candidateIssue(issue) {
   return Boolean(issue && Number.isSafeInteger(issue.number) && issue.number > 0 &&
-    !issue.pull_request && issue.state === 'open' && operations.has(issue.title) && issue.body === operations.get(issue.title));
+    !issue.pull_request && issue.state === 'open' && operations.has(issue.title) && (issue.body === operations.get(issue.title) ||
+      (operations.get(issue.title) === 'audio_status' && audioJobId(issue.body))));
 }
 
 export function rejectionReasons(issue, started, now, continuous = false) {
@@ -237,7 +238,8 @@ async function watch(token, stateDir, continuous) {
         try {
           const operation = operations.get(issue.title);
           if (operation === 'audio_status') {
-            result = {status: 'ok', ...await audioStatus(stateDir)};
+            const id = audioJobId(issue.body);
+            result = {status: 'ok', ...(id ? audioJobStatus(stateDir, id) : await audioStatus(stateDir))};
           } else {
             const data = operation === 'readiness' || !continuous
               ? await runWindowsDiagnostic(operation, {processRemoteSigned: true})
@@ -254,7 +256,7 @@ async function watch(token, stateDir, continuous) {
         const current = await api(path);
         if (!(await enabled())) return;
         if (rejectionReasons(current, started, serverNow(), continuous).length ||
-            current.id !== issue.id || current.number !== issue.number || current.title !== issue.title) {
+            current.id !== issue.id || current.number !== issue.number || current.title !== issue.title || current.body !== issue.body) {
           await audit('request_changed_or_expired'); throw new Error('Request changed or expired');
         }
         await api(path + '/comments', (issue.title === title ? resultPrefix : 'INFERIT_CHAT_' + operations.get(issue.title).toUpperCase() + '_RESULT_V1\n') + JSON.stringify({

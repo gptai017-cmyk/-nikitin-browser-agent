@@ -1,4 +1,5 @@
 """Transcribe the locally queued mono PCM WAV and publish only a state enum."""
+import importlib
 import json
 import os
 from pathlib import Path
@@ -45,10 +46,10 @@ def timestamp(seconds):
     return f"{hours:02}:{minute:02}:{second:02},{milliseconds:03}"
 
 
-def transcribe():
+def transcribe(source=None, output=None, check=require_running, commit=None):
     from faster_whisper import WhisperModel
 
-    source = safe_path(ROOT / "input.wav")
+    source = safe_path(source or ROOT / "input.wav")
     if not source.is_file() or source.stat().st_size > 20_000_000:
         raise ValueError("Input file missing or too large")
     with wave.open(str(source), "rb") as audio:
@@ -59,37 +60,38 @@ def transcribe():
             raise ValueError("Audio duration outside limit")
     import numpy as np
 
-    require_running()
+    check()
     model = WhisperModel(str(safe_path(MODEL)), device="cpu", compute_type="int8",
                          cpu_threads=2, num_workers=1, local_files_only=True)
-    require_running()
+    check()
     segments, _ = model.transcribe(np.frombuffer(samples, dtype="<i2").astype("float32") / 32768,
                                    language="ru", beam_size=3)
     texts, captions = [], []
     for index, segment in enumerate(segments, 1):
-        require_running()
+        check()
         text = segment.text.strip()
         texts.append(text)
         captions.append(f"{index}\n{timestamp(segment.start)} --> {timestamp(segment.end)}\n{text}\n")
-    output = safe_path(ROOT / "result")
-    require_running()
+    output = safe_path(output or ROOT / "result")
+    check()
     if output.exists():
         raise FileExistsError("Previous result still exists")
-    with tempfile.TemporaryDirectory(dir=ROOT) as staging:
+    with tempfile.TemporaryDirectory(dir=output.parent) as staging:
         payload = Path(staging) / "result"
         payload.mkdir()
         (payload / "transcript.txt").write_text("\n".join(texts) + "\n", encoding="utf-8")
         (payload / "transcript.srt").write_text("\n".join(captions), encoding="utf-8")
-        require_running()
-        payload.rename(output)
+        check()
+        if commit is None:
+            payload.rename(output)
+        else:
+            commit(payload, output)
 
 
 
 def main():
     require_running()
-    lock = safe_path(STATE / "audio-in-progress")
-    lock.mkdir()
-    try:
+    with importlib.import_module("audio-queue").worker_lock():
         publish("running")
         wall, cpu = time.perf_counter(), time.process_time()
         try:
@@ -103,8 +105,6 @@ def main():
         publish("completed")
         print(f"wall_seconds={time.perf_counter()-wall:.2f} cpu_seconds={time.process_time()-cpu:.2f}")
         return 0
-    finally:
-        lock.rmdir()
 
 
 if __name__ == "__main__":

@@ -44,3 +44,12 @@ test('audio status requires an exact owner/app request in continuous mode', () =
   assert.ok(rejectionReasons({...request, body: 'audio_status input.wav'}, now - 1000, now, true).includes('candidate'));
   assert.ok(rejectionReasons({...request, performed_via_github_app: {id: 1}}, now - 1000, now, true).includes('app'));
 });
+
+test('audio job status accepts a fixed ID only in an authorized status issue', () => {
+  const request = {...issue, title: '[INFERIT CHAT AUDIO STATUS V1]', body: 'audio_status ' + 'a'.repeat(32)};
+  assert.deepEqual(rejectionReasons(request, now - 1000, now, true), []);
+  for (const body of [request.body + '\n', 'audio_status ../input.wav', 'audio_start ' + 'a'.repeat(32)]) {
+    assert.ok(rejectionReasons({...request, body}, now - 1000, now, true).includes('candidate'));
+  }
+  assert.ok(rejectionReasons({...request, performed_via_github_app: {id: 1}}, now - 1000, now, true).includes('app'));
+});
