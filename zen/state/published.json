@@ -309,5 +309,15 @@
     "funnel_objective": "pravo4u-lead",
     "funnel_destination": "https://max.ru/se14752741_bot",
     "conversion_event": "max-pravo4u-entry"
+  },
+  {
+    "slug": "2026-store-security-choice",
+    "scheduled_date": "2026-12-03",
+    "published_at": "2026-12-05T15:52:49.689Z",
+    "telegram_message_id": 37,
+    "telegram_url": "https://t.me/yandzeen/37",
+    "funnel_objective": "audience-growth",
+    "funnel_destination": "https://max.ru/se14752741_bot",
+    "conversion_event": "max-lex-entry"
   }
 ]
