@@ -319,5 +319,15 @@
     "funnel_objective": "audience-growth",
     "funnel_destination": "https://max.ru/se14752741_bot",
     "conversion_event": "max-lex-entry"
+  },
+  {
+    "slug": "2026-private-road-servitude",
+    "scheduled_date": "2026-12-04",
+    "published_at": "2026-12-06T10:49:53.132Z",
+    "telegram_message_id": 38,
+    "telegram_url": "https://t.me/yandzeen/38",
+    "funnel_objective": "land-interest",
+    "funnel_destination": "https://max.ru/se14752741_bot",
+    "conversion_event": "max-landbank-entry"
   }
 ]
