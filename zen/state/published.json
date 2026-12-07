@@ -329,5 +329,15 @@
     "funnel_objective": "land-interest",
     "funnel_destination": "https://max.ru/se14752741_bot",
     "conversion_event": "max-landbank-entry"
+  },
+  {
+    "slug": "2026-memorial-pamyat-pokoleniyam",
+    "scheduled_date": "2026-12-06",
+    "published_at": "2026-12-07T11:00:01.298Z",
+    "telegram_message_id": 39,
+    "telegram_url": "https://t.me/yandzeen/39",
+    "funnel_objective": "audience-growth",
+    "funnel_destination": "https://memorial58.ru",
+    "conversion_event": "memorial-site-visit"
   }
 ]
