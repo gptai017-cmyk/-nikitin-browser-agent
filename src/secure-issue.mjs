@@ -292,6 +292,43 @@ if (process.argv[2] === "keygen") {
       await closeIssue();
       process.exit(0);
     }
+    // SEO_PUBLIC_FORMS_V1: one free public lookup per service, no account actions.
+    if(request.task==="SEO_PUBLIC_FORMS_V1:variant8"){
+      const {chromium}=await import("playwright");
+      const browser=await chromium.launch({channel:"chrome",headless:true,env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:"C.UTF-8"}});
+      const queries=["купить ноутбук","ноутбуки недорого","купить игровой ноутбук","ноутбук для работы купить","купить ноутбук Lenovo"].join("\n");
+      const captured=[];
+      async function take(id,url,fill){
+        const context=await browser.newContext({locale:"ru-RU",viewport:{width:1440,height:950},timezoneId:"Europe/Moscow"});
+        const page=await context.newPage();const item={id,requested:url};
+        const shot=async(name)=>{const a={id:name,requested:url,url:page.url(),title:await page.title().catch(()=>""),text:(await page.locator("body").innerText({timeout:5000}).catch(()=> "")).slice(0,24000)};a.image=(await page.screenshot({type:"jpeg",quality:76,fullPage:false,timeout:10000})).toString("base64");captured.push(a);};
+        try{
+          const resp=await page.goto(url,{waitUntil:"domcontentloaded",timeout:35000});item.http=resp?.status();await page.waitForTimeout(3000);
+          if(fill){await fill(page);await shot(id+"-filled");}
+          else {await page.waitForTimeout(6500);}
+          if(fill){
+            await fill.submit(page);item.submitted=true;await page.waitForTimeout(35000);
+          }
+          await shot(id+"-result");
+        }catch(e){item.error=String(e?.message||e).slice(0,450);try{await shot(id+"-error");}catch{}}
+        finally{captured.push(item);await context.close().catch(()=>{});}
+      }
+      const seo=async p=>{await p.locator("#OnlineForm_url").fill("kns.ru");await p.locator("#OnlineForm_region").fill("Москва");await p.locator('input[name="OnlineForm[engines][yandex.ru]"]').check();await p.locator('input[name="OnlineForm[engines][google.ru]"]').check();await p.locator("#OnlineForm_queries").fill(queries);};
+      seo.submit=async p=>{await p.getByText("Отправить на проверку",{exact:true}).click({timeout:7000});};
+      const parser=async p=>{await p.locator("#inp_url").fill("kns.ru");await p.locator("#inp_key").fill(queries);await p.locator("#inp_reg").fill("Москва");};
+      parser.submit=async p=>{await p.locator('input[type="submit"][value="Проверить позиции"]').click({timeout:7000});};
+      const be=async p=>{await p.locator('textarea[name="queries"]').fill(queries);await p.locator('input[name="url"]').fill("https://www.kns.ru/");await p.locator("#select-region").selectOption({label:"Москва"});await p.locator("#yandex-checkbox").check();await p.locator("#google-checkbox").check();};
+      be.submit=async p=>{await p.locator("#tool-form-btn").click({timeout:7000});};
+      const serp=async p=>{await p.locator('input[name="site"]').fill("kns.ru");await p.locator("#keywordlist").fill(queries);await p.mouse.click(715,270);await p.waitForTimeout(600);const city=p.getByText("Москва",{exact:true}).filter({visible:true}).first();if(await city.count())await city.click({timeout:5000});else throw Error("Moscow region not selectable");await p.mouse.click(1167,272);};
+      serp.submit=async p=>{await p.locator('input[type="submit"][value="Проверить"]').click({timeout:7000});};
+      try{await Promise.all([
+        take("seoplane","https://seoplane.ru/",seo),take("parserrf","https://parserrf.ru/proverka_pozicij.php",parser),take("be1","https://be1.ru/position-yandex-google/",be),take("serphunt","https://serphunt.ru/positions/",serp),
+        take("whois-main","https://www.nic.ru/whois/?searchWord=notevanta58.ru"),take("instagram-early","https://web.archive.org/web/20101201000000/http://instagr.am/"),take("history-nix-more","https://web.archive.org/web/*/nix.ru")
+      ]);}finally{await browser.close().catch(()=>{});}
+      writeFileSync("private-result.enc",JSON.stringify(encryptReply(key,{request_id:requestId,status:"completed",captured,recorded_at:new Date().toISOString()})),{mode:0o600});
+      await comment("SECURE_BROWSER_RESULT_V1\n"+JSON.stringify(encryptReply(key,{request_id:requestId,status:"completed",output:"Public form evidence in encrypted artifact",count:captured.length})));
+      await closeIssue();process.exit(0);
+    }
     // Scoped large attachment; the original is never staged or posted. The encrypted
     // attachment is independent from the encrypted command and has its own GCM nonce.
     if (request.task.startsWith("DOVOD_REDACTED_UPLOAD_V1:")) {
