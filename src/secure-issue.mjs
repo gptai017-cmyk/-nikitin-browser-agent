@@ -228,6 +228,70 @@ if (process.argv[2] === "keygen") {
       await closeIssue();
       process.exit(0);
     }
+    // SEO_PUBLIC_EVIDENCE_V1: isolated, read-only capture of public educational sources.
+    // No persistent browser profile, no account credentials, purchases or CAPTCHA solving.
+    if(request.task==="SEO_PUBLIC_EVIDENCE_V1:variant8") {
+      const {chromium}=await import("playwright");
+      const browser=await chromium.launch({channel:"chrome",headless:true,
+        env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:"C.UTF-8"}});
+      const queries=["купить ноутбук","ноутбуки недорого","купить игровой ноутбук","ноутбук для работы купить","купить ноутбук Lenovo"];
+      const pages=[
+        ["splav-home","https://www.splav.ru/"],["splav-catalog","https://www.splav.ru/catalog/tourism-outdoor/new-snaryazhenie/"],
+        ["alp-home","https://alpindustria.ru/"],["alp-catalog","https://alpindustria.ru/catalog/turisticheskoe-snaryajenie/"],
+        ["tatonka-home","https://www.tatonka.ru/"],["tatonka-catalog","https://www.tatonka.ru/rukzaki/"],
+        ["xcom","https://www.xcom-shop.ru/"],["regard","https://www.regard.ru/"],["kns","https://www.kns.ru/"],["nix","https://www.nix.ru/"],["onlinetrade","https://www.onlinetrade.ru/"],
+        ["iana","https://data.iana.org/TLD/tlds-alpha-by-domain.txt"],
+        ...["notevanta58.ru","laptopvanta.ru","notevanta-penza.ru"].map((d,i)=>["whois-"+i,"https://www.nic.ru/whois/?searchWord="+d]),
+        ["history","https://web.archive.org/web/*/notevanta58.ru"],["history-nix","https://web.archive.org/web/*/nix.ru"],
+        ["vk-old","https://web.archive.org/web/20070101/http://vkontakte.ru/"],["instagram-old","https://web.archive.org/web/20110101/http://instagram.com/"],
+        ["seoplane","https://seoplane.ru/"],["parserrf","https://parserrf.ru/proverka_pozicij.php"],["serphunt","https://serphunt.ru/positions/"],["be1","https://be1.ru/position-yandex-google/"],
+        ["google-index","https://www.google.com/search?hl=ru&gl=ru&pws=0&q=site%3Akns.ru"],
+        ...queries.flatMap((q,i)=>[["yandex-"+i,"https://yandex.ru/search/?lr=213&text="+encodeURIComponent(q)],["google-"+i,"https://www.google.com/search?hl=ru&gl=ru&pws=0&q="+encodeURIComponent(q)]])
+      ];
+      const captured=[];
+      async function take(id,url){
+        const context=await browser.newContext({locale:"ru-RU",viewport:{width:1440,height:950},timezoneId:"Europe/Moscow"});
+        const page=await context.newPage(), item={id,requested:url};
+        try{
+          const resp=await page.goto(url,{waitUntil:"domcontentloaded",timeout:22000});
+          item.http=resp?.status()||null;
+          await page.waitForTimeout(1700);
+          item.url=page.url();item.title=await page.title();
+          item.text=(await page.locator("body").innerText({timeout:5000}).catch(()=> "")).slice(0,20000);
+          item.controls=await page.locator("input,textarea,select,button").evaluateAll(els=>els.filter(e=>!!(e.offsetWidth||e.offsetHeight)).slice(0,60).map(e=>({tag:e.tagName,type:e.type||"",name:e.name||"",placeholder:e.placeholder||"",id:e.id||"",label:e.labels?.[0]?.innerText||"",text:(e.innerText||"").slice(0,120),value:String(e.value||"").slice(0,100)}))).catch(()=>[]);
+          if(/^(yandex|google)-\d+$/.test(id)){
+            item.results=await page.evaluate(engine=>{
+              const out=[];
+              if(engine==="yandex"){
+                for(const node of document.querySelectorAll("li.serp-item,div.serp-item")){
+                  if(node.closest("[data-fast-name='adv']")||/Реклама/.test(node.innerText.slice(0,130)))continue;
+                  const a=node.querySelector("a.OrganicTitle-Link,a.Link.OrganicTitle-Link,a:has(h2),a:has(h3)");
+                  if(a&&a.href)out.push({title:a.innerText.trim(),url:a.href});
+                }
+              }else{
+                for(const h of document.querySelectorAll("#search h3")){
+                  const a=h.closest("a");
+                  if(a&&a.href&&!a.closest("[data-text-ad],#tads,#bottomads"))out.push({title:h.innerText.trim(),url:a.href});
+                }
+              }
+              return out.filter(x=>x.title).filter((x,i,a)=>a.findIndex(y=>y.url===x.url)===i).slice(0,30);
+            },id.split("-")[0]).catch(()=>[]);
+          }
+          if(id==="iana")await page.evaluate(()=>{const i=document.body.innerText.split("\n").findIndex(x=>x.trim()==="RU");if(i>=0)window.scrollTo(0,Math.max(0,i*15-300));}).catch(()=>{});
+          item.image=(await page.screenshot({type:"jpeg",quality:76,fullPage:false,timeout:10000})).toString("base64");
+        }catch(e){item.error=String(e?.message||e).slice(0,350);item.url=page.url();try{item.image=(await page.screenshot({type:"jpeg",quality:70,timeout:5000})).toString("base64")}catch{}}
+        finally{await context.close().catch(()=>{});}
+        return item;
+      }
+      try{for(let i=0;i<pages.length;i+=5)captured.push(...await Promise.all(pages.slice(i,i+5).map(([id,url])=>take(id,url))));}
+      finally{await browser.close().catch(()=>{});}
+      const result={request_id:requestId,status:"completed",captured,recorded_at:new Date().toISOString()};
+      writeFileSync("private-result.enc",JSON.stringify(encryptReply(key,result)),{mode:0o600});
+      const summary=encryptReply(key,{request_id:requestId,status:"completed",output:"Public browser evidence captured in encrypted artifact",count:captured.length,images:captured.filter(x=>x.image).length});
+      await comment("SECURE_BROWSER_RESULT_V1\n"+JSON.stringify(summary));
+      await closeIssue();
+      process.exit(0);
+    }
     // Scoped large attachment; the original is never staged or posted. The encrypted
     // attachment is independent from the encrypted command and has its own GCM nonce.
     if (request.task.startsWith("DOVOD_REDACTED_UPLOAD_V1:")) {
